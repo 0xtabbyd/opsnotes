@@ -14,7 +14,7 @@ Docker Desktop も管理者権限もない、ロックダウンされた業務PC
 
 ## 📸 画面イメージ
 
-| コマンドスニペット管理 | Markdown メモ & draw.io 作図・挿入 |
+| コマンドスニペット管理 | Markdown ノート & draw.io 作図・挿入 |
 | :---: | :---: |
 | <img src="docs/images/web_ui_snippets.png" alt="スニペット一覧" width="460"> | <img src="docs/images/web_ui_notes.png" alt="メモ一覧・エディタ" width="460"> |
 
@@ -28,8 +28,11 @@ Docker Desktop も管理者権限もない、ロックダウンされた業務PC
 **draw.io 作図・挿入**
 メモ内から draw.io の日本語 UI をワンクリックで呼び出し、ネットワーク構成図やシステム図を直感的に作図・埋め込み可能。Cisco / AWS / Azure / GCP / Kubernetes などの公式シェイプに対応。作図結果は SVG として Markdown に即座に挿入され、後からいつでもキャンバスで再編集できる。[diagrams.net](https://www.diagrams.net/) が公式提供する埋め込み API を使用しています。
 
-**Markdown メモ**
-Split-View のライブプレビュー、500ms 間隔の自動保存、文字色・マーカーのリッチエディタ、リスト自動継続に対応。プレビューだけを A4 レイアウトで PDF 出力できる。障害対応メモはワンクリックでポストモーテムのテンプレートに展開でき、TF-IDF で内容の近いメモをサイドバーに自動表示する。
+**Markdown ノート**
+Split-View のライブプレビュー、500ms 間隔の自動保存、文字色・マーカーのリッチエディタ、リスト自動継続、ブロック単位の双方向スクロールシンクロ（SVG / draw.io コード中はプレビューを図の位置にホールド）に対応。ノート一覧の「開く」から `.md` / `.txt` / `.csv`（自動で Markdown テーブル変換）を読み込んで DB に追加できる。出力メニューから **PDF / Markdown / PNG / JSON**（画像同梱・他環境へ追記インポート可）の 4 形式で書き出し可能。障害対応ノートはワンクリックでポストモーテムのテンプレートに展開でき、TF-IDF で内容の近いノートをサイドバーに自動表示する。
+
+**一時共有リンク（LAN 内・閲覧専用）**
+ノート単位で有効期限付き（1時間 / 24時間 / 7日間 / 手動停止まで）のランダムトークン URL（`http://<プライベートIP>:8420/share/<token>`）を発行可能。リンクを知っている同じネットワーク内の相手に閲覧専用ページ（画像・draw.io 構成図・PDF 印刷対応）だけを安全に共有でき、いつでもワンクリックで共有停止できる。
 
 **画面・操作性**
 サイドバーとメモ一覧はリサイズ・折りたたみ可能。Ctrl+K で全文検索（SQLite FTS5）。VS Code 風のテーマを複数搭載し、`styles/` に CSS を置くだけでカスタムテーマも追加できる。
@@ -73,9 +76,15 @@ VS Code Light+ をデフォルトとし、ダーク・ライト合わせて 8 �
 
 ## セキュリティと動作前提
 
-OpsNotes は自分のPCの `127.0.0.1`（localhost）で単独利用する前提のツールで、認証機構はありません。`OPSNOTES_HOST` を `0.0.0.0` 等にすると、そのアドレスに到達できる人は全員データを読み書きできます（詳細は後述の環境変数の項）。
+OpsNotes は自分のPC（`127.0.0.1`）で単独利用する前提のツールで、ログイン認証はありません。LAN 内の一時共有リンクを他PCから閲覧できるよう既定で `0.0.0.0` で待ち受けますが、ミドルウェアにより以下の厳格なアクセス制御を行っています。
 
-v0.4 で入れた draw.io 連携・画像アップロードに脆弱性があったため、v0.5 で以下を修正しています。
+- **管理画面・全 API**：`127.0.0.1` / `::1`（自PC）からの接続のみ許可（`X-Forwarded-For` 等の偽装ヘッダーは無視し、TCP 接続元 IP のみで判定）
+- **外部 IP（LAN 内の他PC）**：有効な一時共有リンクの閲覧専用ページ（`GET /share/<token>`）と、そのノート本文が参照している画像のみ許可。その他の全画面・API（`/`, `/api/*`, `/docs` 等）および GET 以外の全メソッドは **`403 Forbidden`** で遮断
+- **トークン保護**：`secrets.token_urlsafe(24)`（192bit 乱数）で発行し、期限切れ・手動停止・元ノート削除（`ON DELETE CASCADE`）で即時失効
+- **セキュリティヘッダー**：`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、共有ページの `Cache-Control: no-store` を付与
+- ※ 通信は平文 HTTP のため、パスワードや秘密鍵を含むノートは共有リンクを発行しない運用を推奨します。
+
+また、v0.4 の draw.io 連携・画像アップロードの脆弱性対策として以下を実施しています。
 
 - CORS の全許可を撤去（外部サイトからの越境アクセスを遮断）
 - Markdown/SVG プレビューを DOMPurify でサニタイズ（保存型XSS対策）
@@ -123,17 +132,35 @@ uv run --with-requirements requirements.txt server.py
 
 | 変数 | 既定値 | 説明 |
 | :--- | :--- | :--- |
-| `OPSNOTES_HOST` | `127.0.0.1` | 待ち受けアドレス |
+| `OPSNOTES_HOST` | `0.0.0.0` | 待ち受けアドレス（管理画面は `127.0.0.1` 限定、共有リンクのみ LAN 公開。完全ローカル限定にする場合は `127.0.0.1`） |
 | `OPSNOTES_PORT` | `8420` | 待ち受けポート |
+| `OPSNOTES_SHARE_HOST` | (自動検出) | 共有リンクに埋め込むプライベート IP / ホスト名を手動指定する場合に設定 |
+| `OPSNOTES_OPEN_BROWSER` | exe時 `1` / 通常 `0` | `1` で起動時に自動でブラウザを開く（二重起動時は既存画面のみ開く） |
 | `OPSNOTES_RELOAD` | `0` | `1` でソース変更時の自動リロードを有効化（開発用） |
-| `OPSNOTES_LOG_FILE` | (未設定) | 指定するとログをファイルへ出力（5MB×3世代でローテーション） |
+| `OPSNOTES_LOG_FILE` | (未設定) | 指定するとログをファイルへ出力（5MB×3世代でローテーション。ウィンドウレス exe 時は自動で `data/opsnotes.log`） |
 | `OPSNOTES_BANNER` | `1` | `0` で起動時の ASCII アートバナー出力を無効化 |
 | `OPSNOTES_BANNER_FONT` | `ansi_shadow` | バナーのフォント名（`ansi_shadow`, `speed`, `slant`, `doom` 等） |
 | `OPSNOTES_BANNER_THEME` | `emerald` | バナーのカラーテーマ（`emerald`, `cyberpunk`, `sunset`, `ocean`, `matrix`） |
 
 `.env.example` を `.env` にコピーして書き換えれば、起動のたびにシェルで指定しなくても反映されます（`.env` は git 管理外）。シェルで直接指定した場合はそちらが優先されます。
 
-`OPSNOTES_RELOAD=1` はファイル監視の常駐プロセスが増えCPUを消費し続けるため、常駐運用では有効にしないでください。`OPSNOTES_HOST` を `0.0.0.0` にする場合は前述の「セキュリティと動作前提」を参照してください（起動時に警告ログが出ます）。
+`OPSNOTES_RELOAD=1` はファイル監視の常駐プロセスが増えCPUを消費し続けるため、常駐運用では有効にしないでください。
+
+---
+
+## 📦 Windows 用スタンドアロン exe ビルド（タスクトレイ常駐）
+
+Python や uv を入れていない Windows PC でもダブルクリック起動できるフォルダ形式（`--onedir` / `--noconsole`）の `OpsNotes.exe` をビルドできます。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
+```
+
+ビルドが完了すると `dist\OpsNotes\` に以下が生成されます。
+
+- `OpsNotes.exe`：ON ロゴアイコン付き実行ファイル。起動すると黒いターミナル画面を出さずにタスクトレイへ常駐し、自動でブラウザを開きます（トレイ右クリックから「OpsNotes を開く」「終了」が可能）。
+- `styles/`：カスタム CSS テーマ追加用フォルダ。
+- `data/`：初回起動時に `OpsNotes.exe` と同じフォルダへ自動作成され、`opsnotes.db`・自動バックアップ・`opsnotes.log` が保存されます。既存の DB を引き継ぐ場合は `data\opsnotes.db` をコピーしてください。
 
 ---
 
@@ -234,10 +261,11 @@ Google Chrome または Microsoft Edge で `http://127.0.0.1:8420` を開いた�
 ## 📂 ディレクトリ構成
 ```
 OpsNotes/
-├── server.py              # FastAPI バックエンド & REST API (起動バナー機能内蔵)
-├── database.py            # SQLite FTS5、データ保全・ロールバック、世代管理
-├── similarity.py          # TF-IDF 関連メモ推薦エンジン
-├── requirements.txt       # 依存ライブラリ (fastapi, uvicorn, pyfiglet)
+├── server.py              # FastAPI バックエンド、IPアクセス制御、一時共有、タスクトレイ常駐
+├── database.py            # SQLite FTS5、画像/共有リンク管理、データ保全・ロールバック
+├── similarity.py          # TF-IDF 関連ノート推薦エンジン
+├── build_exe.ps1          # Windows スタンドアロン exe ビルドスクリプト (PyInstaller)
+├── requirements.txt       # 依存ライブラリ (fastapi, uvicorn, python-dotenv, pyfiglet)
 ├── README.md              # 仕様書 & 利用ガイド
 ├── docs/                  # ドキュメントアセット
 │   └── images/            # README掲載用スクリーンショット
@@ -250,6 +278,8 @@ OpsNotes/
 │   └── minimal.css
 └── static/
     ├── index.html         # メインSPA UI (v0.5)
+    ├── favicon.ico        # ON ロゴアイコン (exe / ブラウザタブ共用)
+    ├── favicon.png        # ON ロゴ PNG (タスクトレイ / ファビコン)
     ├── css/
     │   ├── theme.css      # テーマカラーパレット定義
     │   └── style.css      # UIスタイル・レイアウト・アニメーション
@@ -258,7 +288,7 @@ OpsNotes/
         ├── api.js         # REST API通信クライアント
         ├── themes.js      # テーマ切り替えマネージャー
         ├── snippets.js    # スニペットカード＆パラメータ置換
-        ├── notes.js       # Markdownメモ・リッチエディタ・作成日時ソート
+        ├── notes.js       # Markdownノート・ファイル読込・4形式出力・スクロール同期・一時共有
         ├── drawio.js      # draw.io 連携 & SVG埋め込み・サニタイズ
         ├── search.js      # Ctrl+K 全文検索モーダル
         └── backup.js      # データ保全・世代数設定・ロールバック制御
