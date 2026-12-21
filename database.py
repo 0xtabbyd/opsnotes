@@ -7,12 +7,14 @@ SQLite with WAL mode, FTS5 full-text search, and automated backups.
 
 import os
 import re
+import sys
+import secrets
 import sqlite3
 import json
 import time
 import base64
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any, Iterator, Optional, Tuple
 
 # メモ本文中の画像参照 /api/uploads/<filename> を拾うための正規表現（H-6のGCで使用）
@@ -28,7 +30,11 @@ IMAGE_MIME_BY_EXT = {
     ".bmp": "image/bmp",
 }
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# PyInstaller実行時は .exe と同じフォルダに data/ を配置する
+if getattr(sys, "frozen", False):
+    BASE_DIR = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 BACKUP_DIR = os.path.join(DATA_DIR, "backups")
 DB_PATH = os.path.join(DATA_DIR, "opsnotes.db")
@@ -135,6 +141,17 @@ def init_db():
             data BLOB NOT NULL,
             size INTEGER NOT NULL,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """)
+
+        # 7. 一時共有リンクテーブル（LAN内の閲覧専用共有）
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS shared_links (
+            token TEXT PRIMARY KEY,
+            note_id INTEGER NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            expires_at DATETIME,
+            FOREIGN KEY (note_id) REFERENCES notes(id) ON DELETE CASCADE
         )
         """)
 
@@ -537,6 +554,95 @@ def get_image(filename: str) -> Optional[sqlite3.Row]:
 def list_image_filenames() -> List[str]:
     with get_connection() as conn:
         return [r[0] for r in conn.execute("SELECT filename FROM images")]
+
+# ==========================================
+# 一時共有リンク管理 (閲覧専用・有効期限付き)
+# ==========================================
+
+def _utc_now_str() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+def cleanup_expired_shares() -> int:
+    """有効期限切れの共有リンクを削除"""
+    now_str = _utc_now_str()
+    with get_connection() as conn:
+        cur = conn.execute(
+            "DELETE FROM shared_links WHERE expires_at IS NOT NULL AND expires_at <= ?",
+            (now_str,),
+        )
+        return cur.rowcount
+
+def create_shared_link(note_id: int, expires_hours: Optional[float] = 24.0) -> Dict[str, Any]:
+    """指定ノートに対する一時共有トークンを発行する"""
+    cleanup_expired_shares()
+    token = secrets.token_urlsafe(24)  # 192bit ランダムトークン
+    created_at = _utc_now_str()
+    expires_at = None
+    if expires_hours is not None and expires_hours > 0:
+        expires_at = (datetime.now(timezone.utc) + timedelta(hours=float(expires_hours))).strftime("%Y-%m-%d %H:%M:%S")
+
+    with get_connection() as conn:
+        cur = conn.execute("SELECT id FROM notes WHERE id = ?", (note_id,))
+        if not cur.fetchone():
+            raise ValueError("Note not found")
+        conn.execute(
+            "INSERT INTO shared_links (token, note_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (token, note_id, created_at, expires_at),
+        )
+    return {
+        "token": token,
+        "note_id": note_id,
+        "created_at": created_at,
+        "expires_at": expires_at,
+    }
+
+def list_shared_links(note_id: int) -> List[Dict[str, Any]]:
+    """指定ノートの有効な共有リンク一覧を取得"""
+    cleanup_expired_shares()
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT token, note_id, created_at, expires_at FROM shared_links WHERE note_id = ? ORDER BY created_at DESC",
+            (note_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+def get_shared_note_by_token(token: str) -> Optional[Dict[str, Any]]:
+    """有効な共有トークンに紐づくノートを取得（期限切れ・無効時は None）"""
+    if not token or len(token) > 128:
+        return None
+    now_str = _utc_now_str()
+    with get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT s.token, s.created_at AS share_created_at, s.expires_at,
+                   n.id, n.title, n.content, n.category, n.tags, n.created_at, n.updated_at
+            FROM shared_links s
+            JOIN notes n ON n.id = s.note_id
+            WHERE s.token = ?
+              AND (s.expires_at IS NULL OR s.expires_at > ?)
+            """,
+            (token, now_str),
+        ).fetchone()
+        if not row:
+            return None
+        item = dict(row)
+        try:
+            item["tags"] = json.loads(item["tags"]) if item.get("tags") else []
+        except Exception:
+            item["tags"] = []
+        return item
+
+def revoke_shared_link(token: str) -> bool:
+    """共有リンクを即時失効（削除）する"""
+    with get_connection() as conn:
+        cur = conn.execute("DELETE FROM shared_links WHERE token = ?", (token,))
+        return cur.rowcount > 0
+
+def extract_referenced_images(content: str) -> set:
+    """ノート本文から参照されている /api/uploads/<filename> の集合を返す"""
+    if not content:
+        return set()
+    return {m.group(1) for m in _UPLOAD_REF_RE.finditer(content)}
 
 # アップロード直後まだメモに保存されていない画像をGCで巻き添えにしないための猶予（秒）
 ORPHAN_GRACE_SEC = 3600

@@ -4,18 +4,22 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>OpsNotes v0.5 - ホームラボ運用ノート & コマンドスニペット</title>
-  <meta name="description" content="ホームラボ運用・コマンド・Markdownメモ・スニペットを一括管理する堅牢なローカルダッシュボード">
+  <link rel="icon" type="image/x-icon" href="/static/favicon.ico">
+  <link rel="icon" type="image/png" href="/static/favicon.png">
+  <meta name="description" content="ホームラボ運用・コマンド・Markdownノート・スニペットを一括管理する堅牢なローカルダッシュボード">
   <!-- Font Awesome Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   <!-- Stylesheets -->
   <link rel="stylesheet" href="/static/css/theme.css?v=1.2.0">
-  <link rel="stylesheet" href="/static/css/style.css?v=1.5.6">
+  <link rel="stylesheet" href="/static/css/style.css?v=1.5.7">
   <!-- Markdown & Highlight Libraries (CDN with fallback) -->
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/atom-one-dark.min.css">
   <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js"></script>
   <!-- DOMPurify: Markdownプレビュー描画前のHTMLサニタイズ (XSS対策) -->
   <script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.4/dist/purify.min.js"></script>
+  <!-- html2canvas: MarkdownプレビューのPNG画像出力 -->
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
   <!-- Dynamic Custom Theme Stylesheet -->
   <link id="customThemeStylesheet" rel="stylesheet" href="">
 </head>
@@ -105,7 +109,7 @@
           <div class="sidebar-nav-item" id="navNotes" data-view="notes">
             <div class="nav-label-group">
               <i class="fa-solid fa-book-open"></i>
-              <span>Markdown メモ</span>
+              <span>Markdown ノート</span>
             </div>
             <span class="item-count" id="countNotes">0</span>
           </div>
@@ -192,15 +196,19 @@
           <!-- Notes List Pane -->
           <div class="notes-list-pane">
             <div class="notes-list-header">
-              <span style="font-weight:600; font-size:0.9rem;">メモ一覧</span>
-              <div style="display:flex; gap:6px; align-items:center;">
-                <button type="button" class="btn btn-secondary btn-sm" id="btnOpenTemplateModal" title="テンプレートからメモを作成">
-                  <i class="fa-solid fa-shapes"></i> 雛形
-                </button>
-                <button type="button" class="btn btn-primary btn-sm" id="btnCreateNoteInline" title="新規メモ作成">
+              <span class="notes-list-title">ノート一覧</span>
+              <div class="notes-list-header-actions">
+                <button type="button" class="btn btn-primary btn-sm" id="btnCreateNoteInline" title="新規ノート作成">
                   <i class="fa-solid fa-plus"></i> 新規
                 </button>
-                <button type="button" class="btn btn-icon btn-sm" id="btnToggleNotesList" title="メモ一覧を閉じる">
+                <button type="button" class="btn btn-secondary btn-sm" id="btnOpenNoteFile" title=".md / .txt / .csv ファイルを読み込んでDBに追加">
+                  <i class="fa-solid fa-folder-open"></i> 開く
+                </button>
+                <input type="file" id="noteOpenFileInput" accept=".md,.markdown,.txt,.csv" multiple style="display:none;">
+                <button type="button" class="btn btn-secondary btn-sm" id="btnOpenTemplateModal" title="テンプレートからノートを作成">
+                  <i class="fa-solid fa-shapes"></i> ひな形
+                </button>
+                <button type="button" class="btn btn-icon btn-sm" id="btnToggleNotesList" title="一覧を閉じる">
                   <i class="fa-solid fa-angles-left"></i>
                 </button>
               </div>
@@ -225,19 +233,18 @@
                 </div>
                 <div class="note-header-right">
                   <div class="note-header-actions">
+                    <button type="button" class="btn btn-icon" id="btnNoteFavorite" title="お気に入りに追加/解除"><i class="fa-regular fa-star" id="noteFavIcon"></i></button>
+                    <button type="button" class="btn btn-icon" id="btnNotePin" title="上部にピン留め/解除"><i class="fa-solid fa-thumbtack" id="notePinIcon" style="opacity:0.4;"></i></button>
                     <!-- Postmortem Convert Action -->
-                    <button type="button" class="btn btn-secondary btn-sm note-action-btn btn-postmortem-convert" id="btnConvertToPostmortem" title="このメモを元にポストモーテム（障害事後検証報告書）を作成・展開">
+                    <button type="button" class="btn btn-secondary btn-sm note-action-btn btn-postmortem-convert" id="btnConvertToPostmortem" title="このノートを元にポストモーテム（障害事後検証報告書）を作成・展開">
                       <i class="fa-solid fa-shield-halved" style="color:var(--accent-warning);"></i>
                       <span class="note-btn-label">ポストモーテム化</span>
                     </button>
-
-                    <button type="button" class="btn btn-icon" id="btnNoteFavorite" title="お気に入りに追加/解除"><i class="fa-regular fa-star" id="noteFavIcon"></i></button>
-                    <button type="button" class="btn btn-icon" id="btnNotePin" title="上部にピン留め/解除"><i class="fa-solid fa-thumbtack" id="notePinIcon" style="opacity:0.4;"></i></button>
-                    <button type="button" class="btn btn-secondary btn-sm note-action-btn" id="btnOpenCanvasFromNote" title="draw.ioで構成図・配置図を作成してメモに挿入">
+                    <button type="button" class="btn btn-secondary btn-sm note-action-btn" id="btnOpenCanvasFromNote" title="draw.ioで構成図・配置図を作成してノートに挿入">
                       <i class="fa-solid fa-diagram-project"></i>
                       <span class="note-btn-label">作図・挿入</span>
                     </button>
-                    <button type="button" class="btn btn-secondary btn-sm note-action-btn" id="btnInsertSnippetIntoNote" title="スニペットをメモに挿入">
+                    <button type="button" class="btn btn-secondary btn-sm note-action-btn" id="btnInsertSnippetIntoNote" title="スニペットをノートに挿入">
                       <i class="fa-solid fa-bolt"></i>
                       <span class="note-btn-label">スニペット挿入</span>
                     </button>
@@ -245,12 +252,39 @@
                       <i class="fa-solid fa-up-right-and-down-left-from-center" id="iconMaximizePreview"></i>
                       <span class="note-btn-label" id="textMaximizePreview">プレビュー最大化</span>
                     </button>
-                    <button type="button" class="btn btn-secondary btn-sm note-action-btn" id="btnPrintNoteHeaderPdf" title="マークダウンプレビューをPDF出力 / 印刷">
-                      <i class="fa-solid fa-file-pdf" style="color:var(--accent-primary);"></i>
-                      <span class="note-btn-label">PDF出力</span>
+                    <button type="button" class="btn btn-secondary btn-sm note-action-btn" id="btnOpenShareModal" title="このノートの閲覧専用・一時共有リンクを発行 (LAN内共有)">
+                      <i class="fa-solid fa-share-nodes" style="color:var(--accent-info);"></i>
+                      <span class="note-btn-label">共有</span>
                     </button>
-                    <button type="button" class="btn btn-icon" id="btnDeleteCurrentNote" title="メモを削除">
+                    <!-- Export Dropdown -->
+                    <div class="note-export-dropdown" id="noteExportDropdown">
+                      <button type="button" class="btn btn-secondary btn-sm note-action-btn" id="btnNoteExportMenu" aria-haspopup="true" aria-expanded="false" title="ノートを各種形式で出力">
+                        <i class="fa-solid fa-arrow-up-from-bracket" style="color:var(--accent-primary);"></i>
+                        <span class="note-btn-label">出力</span>
+                        <i class="fa-solid fa-caret-down note-export-caret"></i>
+                      </button>
+                      <div class="note-export-menu" id="noteExportMenu" role="menu">
+                        <button type="button" class="note-export-item" data-export-format="pdf" role="menuitem">
+                          <i class="fa-solid fa-file-pdf" style="color:#ef4444;"></i>
+                          <span>PDF出力</span>
+                        </button>
+                        <button type="button" class="note-export-item" data-export-format="markdown" role="menuitem">
+                          <i class="fa-brands fa-markdown" style="color:#38bdf8;"></i>
+                          <span>Markdown出力</span>
+                        </button>
+                        <button type="button" class="note-export-item" data-export-format="png" role="menuitem">
+                          <i class="fa-regular fa-image" style="color:#10b981;"></i>
+                          <span>PNG出力</span>
+                        </button>
+                        <button type="button" class="note-export-item" data-export-format="json" role="menuitem">
+                          <i class="fa-solid fa-file-code" style="color:#f59e0b;"></i>
+                          <span>JSON出力</span>
+                        </button>
+                      </div>
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm note-action-btn btn-delete-note" id="btnDeleteCurrentNote" title="ノートを削除">
                       <i class="fa-solid fa-trash-can"></i>
+                      <span class="note-btn-label">削除</span>
                     </button>
                   </div>
                   <div class="save-status-indicator" title="自動保存ステータス">
@@ -1235,10 +1269,47 @@
     </div>
   </div>
 
+  <!-- Note Temporary Share Modal -->
+  <div class="modal-overlay" id="shareNoteModalOverlay">
+    <div class="modal-card" style="max-width:600px;">
+      <div class="modal-header">
+        <h3><i class="fa-solid fa-share-nodes" style="margin-right:6px; color:var(--accent-info);"></i> 一時共有リンクの発行（閲覧専用）</h3>
+        <button class="btn-icon" id="btnCloseShareModal"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size:0.82rem; color:var(--text-muted); line-height:1.5;">
+          同じネットワーク（社内LAN等）内の相手に、このノートだけを<strong>閲覧専用</strong>で共有できる一時URLを発行します。<br>
+          管理画面・他ノート・スニペット・編集機能は他PCから <code>403 Forbidden</code> で完全に遮断されます。
+        </p>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <label for="shareExpiresSelect" style="font-size:0.82rem; font-weight:600;">有効期限:</label>
+          <select id="shareExpiresSelect" class="form-control form-control-sm" style="width:auto; min-width:150px;">
+            <option value="1">1時間</option>
+            <option value="24" selected>24時間</option>
+            <option value="168">7日間</option>
+            <option value="0">手動停止まで</option>
+          </select>
+          <button type="button" class="btn btn-primary btn-sm" id="btnCreateShareLink">
+            <i class="fa-solid fa-link"></i> 共有リンクを発行
+          </button>
+        </div>
+        <div style="margin-top:8px;">
+          <div style="font-size:0.82rem; font-weight:600; margin-bottom:6px;">発行済みの共有リンク</div>
+          <div id="shareLinksListWrap" style="display:flex; flex-direction:column; gap:8px; max-height:240px; overflow-y:auto;">
+            <!-- Active share links rendered here -->
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="btnDoneShareModal">閉じる</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification Container -->
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- JavaScript Modules -->
-  <script type="module" src="/static/js/app.js?v=1.5.6"></script>
+  <script type="module" src="/static/js/app.js?v=1.5.9"></script>
 </body>
 </html>

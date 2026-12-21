@@ -92,6 +92,31 @@ export const api = {
     return await res.json();
   },
 
+  // --- Temporary Share Links ---
+  async getNoteShares(noteId) {
+    const res = await fetch(`/api/notes/${noteId}/shares`);
+    if (!res.ok) throw new Error("Failed to load shares");
+    return await res.json();
+  },
+
+  async createNoteShare(noteId, expiresHours) {
+    const res = await fetch(`/api/notes/${noteId}/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expires_hours: expiresHours })
+    });
+    if (!res.ok) throw new Error("Failed to create share link");
+    return await res.json();
+  },
+
+  async revokeNoteShare(token) {
+    const res = await fetch(`/api/shares/${encodeURIComponent(token)}`, {
+      method: 'DELETE'
+    });
+    if (!res.ok) throw new Error("Failed to revoke share link");
+    return await res.json();
+  },
+
   async getPreviewStyles() {
     const res = await fetch('/api/preview-styles');
     return await res.json();

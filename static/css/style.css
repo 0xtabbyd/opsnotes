@@ -838,11 +838,33 @@ code, pre, kbd, .font-mono {
 }
 
 .notes-list-header {
-  padding: 14px 16px;
+  padding: 12px 12px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
+}
+
+.notes-list-title {
+  font-weight: 600;
+  font-size: 0.88rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.notes-list-header-actions {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.notes-list-header-actions .btn-sm {
+  padding: 4px 7px;
+  font-size: 0.75rem;
+  gap: 4px;
+  white-space: nowrap;
 }
 
 .note-item {
@@ -909,7 +931,7 @@ code, pre, kbd, .font-mono {
   gap: 8px;
   box-sizing: border-box;
   position: relative;
-  z-index: 5;
+  z-index: 45;
   flex-shrink: 0;
 }
 
@@ -1026,6 +1048,74 @@ code, pre, kbd, .font-mono {
   flex-shrink: 0;
 }
 
+/* Note Export Dropdown */
+.note-export-dropdown {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.note-export-caret {
+  font-size: 0.68rem;
+  opacity: 0.75;
+  margin-left: 1px;
+}
+
+.note-export-menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 172px;
+  z-index: 500;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-focus);
+  border-radius: 8px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  padding: 5px;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.note-export-menu.open {
+  display: flex;
+}
+
+.note-export-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  color: var(--text-main);
+  font-size: 0.82rem;
+  font-weight: 500;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease;
+}
+
+.note-export-item:hover {
+  background-color: var(--bg-surface-hover);
+}
+
+.note-export-item i {
+  width: 15px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.btn-delete-note:hover {
+  background-color: rgba(244, 63, 94, 0.12) !important;
+  border-color: rgba(244, 63, 94, 0.45) !important;
+  color: #f43f5e !important;
+}
+
 .save-status-indicator {
   font-size: 0.75rem;
   color: var(--text-muted);
@@ -1060,7 +1150,8 @@ code, pre, kbd, .font-mono {
    regardless of sidebar / notes-list state!
    =================================================== */
 @container note-editor (max-width: 840px) {
-  .note-action-btn .note-btn-label {
+  .note-action-btn .note-btn-label,
+  .note-action-btn .note-export-caret {
     display: none;
   }
   .note-action-btn {
@@ -1120,7 +1211,8 @@ code, pre, kbd, .font-mono {
 
 /* Fallback Media Queries for window-based resizing */
 @media (max-width: 1280px) {
-  .note-action-btn .note-btn-label {
+  .note-action-btn .note-btn-label,
+  .note-action-btn .note-export-caret {
     display: none;
   }
   .note-action-btn {

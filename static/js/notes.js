@@ -5,7 +5,7 @@
  * and Post-Mortem Incident Workflow.
  */
 
-import { api } from './api.js';
+import { api } from './api.js?v=1.5.9';
 import { renderDiagramToSvgString } from './canvas/shapes.js';
 import { openDrawioModal, openDrawioWithData } from './drawio.js';
 
@@ -20,7 +20,7 @@ function sanitizeHtml(dirty) {
   if (typeof window !== 'undefined' && window.DOMPurify) {
     return window.DOMPurify.sanitize(dirty, {
       ADD_TAGS: ['use'],
-      ADD_ATTR: ['target'],
+      ADD_ATTR: ['target', 'data-block-idx', 'data-start-line', 'data-end-line'],
       FORBID_TAGS: ['style'],
     });
   }
@@ -232,7 +232,9 @@ export const notesManager = {
     this.bindEvents();
     this.setupToolbar();
     this.setupImageHandlers();
+    this.setupScrollSync();
     this.initTemplateModal();
+    this.initShareModal();
     await this.loadNotes();
   },
 
@@ -377,6 +379,12 @@ export const notesManager = {
       this.renderNotesList();
       this.updateSaveStatus('saved');
 
+      // ノート切替時はスクロール位置を先頭にリセット
+      if (mdInput) mdInput.scrollTop = 0;
+      const previewWrapEl = document.getElementById('noteMarkdownPreviewWrap');
+      if (previewWrapEl) previewWrapEl.scrollTop = 0;
+      this.scheduleScrollMapRebuild();
+
       // TF-IDF関連メモを非同期ロード（サイドバーの領域）
       this.loadRelatedNotes(noteId);
     } catch (err) {
@@ -434,7 +442,37 @@ export const notesManager = {
 
     if (window.marked) {
       const processed = ensureBreaks(raw);
-      let html = window.marked.parse(processed, { breaks: true, gfm: true });
+      let html = '';
+
+      if (typeof window.marked.lexer === 'function' && typeof window.marked.parser === 'function') {
+        const tokens = window.marked.lexer(processed, { breaks: true, gfm: true });
+        let currentLine = 0;
+        let blockIdx = 0;
+        const parts = [];
+
+        for (const token of tokens) {
+          const tokenRaw = token.raw || '';
+          const newlineCount = (tokenRaw.match(/\n/g) || []).length;
+          const startLine = currentLine;
+          const endLine = currentLine + newlineCount;
+          currentLine = endLine;
+
+          if (token.type === 'space' || token.type === 'def') {
+            continue;
+          }
+
+          const subTokens = [token];
+          subTokens.links = tokens.links || {};
+          const blockHtml = window.marked.parser(subTokens);
+          parts.push(
+            `<div class="md-sync-block" data-block-idx="${blockIdx}" data-start-line="${startLine}" data-end-line="${Math.max(startLine + 1, endLine)}">${blockHtml}</div>`
+          );
+          blockIdx++;
+        }
+        html = parts.join('\n');
+      } else {
+        html = window.marked.parse(processed, { breaks: true, gfm: true });
+      }
 
       // チェックボックスの活性化
       html = html.replace(/<li([^>]*)>\s*<input([^>]*?)type=["']checkbox["']([^>]*?)>/gi, (match, liAttrs, p1, p2) => {
@@ -473,6 +511,340 @@ export const notesManager = {
     } else {
       previewWrap.innerHTML = `<pre>${escapeHtml(raw)}</pre>`;
     }
+
+    this.scheduleScrollMapRebuild();
+  },
+
+  // ==========================================
+  // エディタ ⇔ プレビュー スクロールシンクロ
+  // (SVG/draw.io等の巨大コードブロック中はプレビューを図の位置にホールド)
+  // ==========================================
+  setupScrollSync() {
+    if (this.scrollSyncInitialized) return;
+    this.scrollSyncInitialized = true;
+
+    const mdInput = document.getElementById('noteMarkdownInput');
+    const previewWrap = document.getElementById('noteMarkdownPreviewWrap');
+    if (!mdInput || !previewWrap) return;
+
+    this.scrollSync = {
+      map: [],
+      dirty: true,
+      syncingFrom: null,
+      releaseTimer: null,
+      rebuildTimer: null,
+      rafId: null,
+    };
+
+    const lockSource = (source) => {
+      this.scrollSync.syncingFrom = source;
+      if (this.scrollSync.releaseTimer) clearTimeout(this.scrollSync.releaseTimer);
+      this.scrollSync.releaseTimer = setTimeout(() => {
+        this.scrollSync.syncingFrom = null;
+      }, 120);
+    };
+
+    mdInput.addEventListener('scroll', () => {
+      if (this.scrollSync.syncingFrom === 'preview') return;
+      if (this.scrollSync.rafId) cancelAnimationFrame(this.scrollSync.rafId);
+      this.scrollSync.rafId = requestAnimationFrame(() => {
+        lockSource('editor');
+        this.syncPreviewToEditor();
+      });
+    }, { passive: true });
+
+    previewWrap.addEventListener('scroll', () => {
+      if (this.scrollSync.syncingFrom === 'editor') return;
+      // 最大化表示中はエディタとの同期を行わない
+      if (previewWrap.classList.contains('is-maximized')) return;
+      if (this.scrollSync.rafId) cancelAnimationFrame(this.scrollSync.rafId);
+      this.scrollSync.rafId = requestAnimationFrame(() => {
+        lockSource('preview');
+        this.syncEditorToPreview();
+      });
+    }, { passive: true });
+
+    // ペイン幅変更・画像ロード等で高さが変わったらマップを再構築
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => {
+        this.scheduleScrollMapRebuild();
+      });
+      ro.observe(mdInput);
+      ro.observe(previewWrap);
+    }
+
+    previewWrap.addEventListener('load', (e) => {
+      if (e.target && e.target.tagName === 'IMG') {
+        this.scheduleScrollMapRebuild();
+      }
+    }, true);
+  },
+
+  scheduleScrollMapRebuild() {
+    if (!this.scrollSync) return;
+    this.scrollSync.dirty = true;
+    if (this.scrollSync.rebuildTimer) clearTimeout(this.scrollSync.rebuildTimer);
+    this.scrollSync.rebuildTimer = setTimeout(() => {
+      this.rebuildScrollSyncMap();
+    }, 60);
+  },
+
+  rebuildScrollSyncMap() {
+    const mdInput = document.getElementById('noteMarkdownInput');
+    const previewWrap = document.getElementById('noteMarkdownPreviewWrap');
+    const previewEl = document.getElementById('noteMarkdownPreview');
+    if (!mdInput || !previewWrap || !previewEl || !this.scrollSync) return;
+
+    const blocks = Array.from(previewEl.querySelectorAll('.md-sync-block'));
+    if (blocks.length === 0) {
+      this.scrollSync.map = [];
+      this.scrollSync.dirty = false;
+      return;
+    }
+
+    // エディタ(textarea)の折り返しを含む正確な行Y座標を計測するためのミラー要素
+    let mirror = document.getElementById('opsnotesScrollSyncMirror');
+    if (!mirror) {
+      mirror = document.createElement('div');
+      mirror.id = 'opsnotesScrollSyncMirror';
+      mirror.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(mirror);
+    }
+
+    const cs = window.getComputedStyle(mdInput);
+    const padTop = parseFloat(cs.paddingTop) || 0;
+    const padRight = parseFloat(cs.paddingRight) || 0;
+    const padBottom = parseFloat(cs.paddingBottom) || 0;
+    const padLeft = parseFloat(cs.paddingLeft) || 0;
+    const contentWidth = Math.max(50, mdInput.clientWidth - padLeft - padRight);
+
+    Object.assign(mirror.style, {
+      position: 'fixed',
+      left: '-20000px',
+      top: '0',
+      visibility: 'hidden',
+      pointerEvents: 'none',
+      boxSizing: 'content-box',
+      width: `${contentWidth}px`,
+      padding: `${padTop}px ${padRight}px ${padBottom}px ${padLeft}px`,
+      fontFamily: cs.fontFamily,
+      fontSize: cs.fontSize,
+      fontWeight: cs.fontWeight,
+      lineHeight: cs.lineHeight,
+      letterSpacing: cs.letterSpacing,
+      tabSize: cs.tabSize,
+      whiteSpace: 'pre-wrap',
+      wordWrap: 'break-word',
+      overflowWrap: 'break-word',
+      border: 'none',
+    });
+
+    const lines = (mdInput.value || '').split('\n');
+    const totalLines = lines.length;
+
+    // 各ブロックの開始行・終了行にマーカーを配置
+    const startMarkersByLine = new Map();
+    const endMarkersByLine = new Map();
+
+    blocks.forEach((el, idx) => {
+      const sLine = Math.max(0, Math.min(totalLines, parseInt(el.dataset.startLine || '0', 10)));
+      const eLine = Math.max(sLine + 1, Math.min(totalLines, parseInt(el.dataset.endLine || String(sLine + 1), 10)));
+      if (!startMarkersByLine.has(sLine)) startMarkersByLine.set(sLine, []);
+      startMarkersByLine.get(sLine).push(idx);
+      if (!endMarkersByLine.has(eLine)) endMarkersByLine.set(eLine, []);
+      endMarkersByLine.get(eLine).push(idx);
+    });
+
+    const htmlChunks = [];
+    for (let i = 0; i < totalLines; i++) {
+      const starts = startMarkersByLine.get(i);
+      if (starts) {
+        for (const idx of starts) {
+          htmlChunks.push(`<span data-sync-s="${idx}"></span>`);
+        }
+      }
+      htmlChunks.push(escapeHtml(lines[i]));
+      htmlChunks.push('\n');
+      const ends = endMarkersByLine.get(i + 1);
+      if (ends) {
+        for (const idx of ends) {
+          htmlChunks.push(`<span data-sync-e="${idx}"></span>`);
+        }
+      }
+    }
+    // 最終行以降の終了マーカー
+    const tailStarts = startMarkersByLine.get(totalLines);
+    if (tailStarts) {
+      for (const idx of tailStarts) htmlChunks.push(`<span data-sync-s="${idx}"></span>`);
+    }
+    const tailEnds = endMarkersByLine.get(totalLines);
+    if (tailEnds && totalLines === 0) {
+      for (const idx of tailEnds) htmlChunks.push(`<span data-sync-e="${idx}"></span>`);
+    }
+
+    mirror.innerHTML = htmlChunks.join('');
+
+    const wrapRect = previewWrap.getBoundingClientRect();
+    const wrapPadTop = parseFloat(window.getComputedStyle(previewWrap).paddingTop) || 0;
+    const baseScrollTop = previewWrap.scrollTop;
+
+    const map = [];
+    blocks.forEach((el, idx) => {
+      const sMarker = mirror.querySelector(`[data-sync-s="${idx}"]`);
+      const eMarker = mirror.querySelector(`[data-sync-e="${idx}"]`);
+      const editorTop = sMarker ? Math.max(0, sMarker.offsetTop - padTop) : 0;
+      const editorBottom = eMarker ? Math.max(editorTop + 1, eMarker.offsetTop - padTop) : editorTop + 20;
+
+      const bRect = el.getBoundingClientRect();
+      const previewTop = Math.max(0, bRect.top - wrapRect.top + baseScrollTop - wrapPadTop);
+      const previewBottom = Math.max(previewTop + 1, previewTop + bRect.height);
+
+      // SVG / draw.io 構成図 / 画像を含むブロックは「図表示ホールド対象」として扱う
+      const hasMedia = Boolean(
+        el.querySelector('.opsnotes-canvas-embed, svg, img')
+      );
+
+      map.push({
+        editorTop,
+        editorBottom,
+        previewTop,
+        previewBottom,
+        isMediaBlock: hasMedia,
+      });
+    });
+
+    this.scrollSync.map = map;
+    this.scrollSync.dirty = false;
+  },
+
+  syncPreviewToEditor() {
+    const mdInput = document.getElementById('noteMarkdownInput');
+    const previewWrap = document.getElementById('noteMarkdownPreviewWrap');
+    if (!mdInput || !previewWrap || !this.scrollSync) return;
+
+    if (this.scrollSync.dirty) {
+      this.rebuildScrollSyncMap();
+    }
+
+    const editorMax = mdInput.scrollHeight - mdInput.clientHeight;
+    const previewMax = previewWrap.scrollHeight - previewWrap.clientHeight;
+    if (editorMax <= 0 || previewMax <= 0) return;
+
+    const scrollTop = mdInput.scrollTop;
+    if (scrollTop <= 1) {
+      previewWrap.scrollTop = 0;
+      return;
+    }
+    if (scrollTop >= editorMax - 2) {
+      previewWrap.scrollTop = previewMax;
+      return;
+    }
+
+    const map = this.scrollSync.map;
+    if (!map || map.length === 0) {
+      previewWrap.scrollTop = (scrollTop / editorMax) * previewMax;
+      return;
+    }
+
+    // 現在のエディタ上端位置に該当するブロックを検索
+    let targetPreviewTop = null;
+    for (let i = 0; i < map.length; i++) {
+      const curr = map[i];
+      if (scrollTop >= curr.editorTop && scrollTop < curr.editorBottom) {
+        if (curr.isMediaBlock) {
+          // SVGコードやdraw.ioコードを表示している間は、プレビューを図/画像の位置にホールドする
+          targetPreviewTop = curr.previewTop;
+        } else {
+          const span = Math.max(1, curr.editorBottom - curr.editorTop);
+          const ratio = (scrollTop - curr.editorTop) / span;
+          targetPreviewTop = curr.previewTop + ratio * (curr.previewBottom - curr.previewTop);
+        }
+        break;
+      }
+
+      // ブロック間の空行領域にいる場合は、前ブロック末尾〜次ブロック先頭を補間
+      const next = map[i + 1];
+      if (next && scrollTop >= curr.editorBottom && scrollTop < next.editorTop) {
+        const gap = Math.max(1, next.editorTop - curr.editorBottom);
+        const ratio = (scrollTop - curr.editorBottom) / gap;
+        targetPreviewTop = curr.previewBottom + ratio * (next.previewTop - curr.previewBottom);
+        break;
+      }
+    }
+
+    if (targetPreviewTop === null) {
+      if (scrollTop < map[0].editorTop) {
+        targetPreviewTop = 0;
+      } else {
+        targetPreviewTop = previewMax;
+      }
+    }
+
+    previewWrap.scrollTop = Math.max(0, Math.min(previewMax, targetPreviewTop));
+  },
+
+  syncEditorToPreview() {
+    const mdInput = document.getElementById('noteMarkdownInput');
+    const previewWrap = document.getElementById('noteMarkdownPreviewWrap');
+    if (!mdInput || !previewWrap || !this.scrollSync) return;
+
+    if (this.scrollSync.dirty) {
+      this.rebuildScrollSyncMap();
+    }
+
+    const editorMax = mdInput.scrollHeight - mdInput.clientHeight;
+    const previewMax = previewWrap.scrollHeight - previewWrap.clientHeight;
+    if (editorMax <= 0 || previewMax <= 0) return;
+
+    const scrollTop = previewWrap.scrollTop;
+    if (scrollTop <= 1) {
+      mdInput.scrollTop = 0;
+      return;
+    }
+    if (scrollTop >= previewMax - 2) {
+      mdInput.scrollTop = editorMax;
+      return;
+    }
+
+    const map = this.scrollSync.map;
+    if (!map || map.length === 0) {
+      mdInput.scrollTop = (scrollTop / previewMax) * editorMax;
+      return;
+    }
+
+    let targetEditorTop = null;
+    for (let i = 0; i < map.length; i++) {
+      const curr = map[i];
+      if (scrollTop >= curr.previewTop && scrollTop < curr.previewBottom) {
+        if (curr.isMediaBlock) {
+          // プレビューで図を見ている間はエディタをその図のコード先頭に合わせる
+          targetEditorTop = curr.editorTop;
+        } else {
+          const span = Math.max(1, curr.previewBottom - curr.previewTop);
+          const ratio = (scrollTop - curr.previewTop) / span;
+          targetEditorTop = curr.editorTop + ratio * (curr.editorBottom - curr.editorTop);
+        }
+        break;
+      }
+
+      const next = map[i + 1];
+      if (next && scrollTop >= curr.previewBottom && scrollTop < next.previewTop) {
+        const gap = Math.max(1, next.previewTop - curr.previewBottom);
+        const ratio = (scrollTop - curr.previewBottom) / gap;
+        targetEditorTop = curr.editorBottom + ratio * (next.editorTop - curr.editorBottom);
+        break;
+      }
+    }
+
+    if (targetEditorTop === null) {
+      if (scrollTop < map[0].previewTop) {
+        targetEditorTop = 0;
+      } else {
+        targetEditorTop = editorMax;
+      }
+    }
+
+    mdInput.scrollTop = Math.max(0, Math.min(editorMax, targetEditorTop));
   },
 
   attachCheckboxEvents(previewWrap, mdInput) {
@@ -1500,6 +1872,132 @@ sudo reboot
   },
 
   // ==========================================
+  // 一時共有リンク管理モーダル (LAN内閲覧専用)
+  // ==========================================
+  initShareModal() {
+    if (this.shareModalInitialized) return;
+    this.shareModalInitialized = true;
+
+    const modal = document.getElementById('shareNoteModalOverlay');
+    const btnOpen = document.getElementById('btnOpenShareModal');
+    const btnClose = document.getElementById('btnCloseShareModal');
+    const btnDone = document.getElementById('btnDoneShareModal');
+    const btnCreate = document.getElementById('btnCreateShareLink');
+    const expSelect = document.getElementById('shareExpiresSelect');
+
+    const closeModal = () => {
+      if (modal) modal.classList.remove('active');
+    };
+
+    if (btnOpen) {
+      btnOpen.addEventListener('click', async (e) => {
+        e.preventDefault();
+        if (!this.activeNoteId) {
+          this.showToast?.('共有するノートを選択してください', 'error');
+          return;
+        }
+        if (this.autoSaveTimer) {
+          clearTimeout(this.autoSaveTimer);
+          this.autoSaveTimer = null;
+          await this.saveCurrentNote();
+        }
+        if (modal) modal.classList.add('active');
+        await this.loadNoteShares();
+      });
+    }
+
+    if (btnClose) btnClose.addEventListener('click', closeModal);
+    if (btnDone) btnDone.addEventListener('click', closeModal);
+    if (modal) {
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeModal();
+      });
+    }
+
+    if (btnCreate) {
+      btnCreate.addEventListener('click', async () => {
+        if (!this.activeNoteId) return;
+        const val = expSelect ? parseFloat(expSelect.value) : 24;
+        const expiresHours = val > 0 ? val : null;
+        try {
+          const created = await api.createNoteShare(this.activeNoteId, expiresHours);
+          await this.loadNoteShares();
+          if (created && created.url && navigator.clipboard) {
+            try {
+              await navigator.clipboard.writeText(created.url);
+              this.showToast?.('一時共有リンクを発行し、クリップボードにコピーしました', 'success');
+              return;
+            } catch (_) {}
+          }
+          this.showToast?.('一時共有リンクを発行しました', 'success');
+        } catch (err) {
+          this.showToast?.('共有リンクの発行に失敗しました', 'error');
+        }
+      });
+    }
+  },
+
+  async loadNoteShares() {
+    const wrap = document.getElementById('shareLinksListWrap');
+    if (!wrap || !this.activeNoteId) return;
+
+    try {
+      const res = await api.getNoteShares(this.activeNoteId);
+      const shares = res.shares || [];
+      if (shares.length === 0) {
+        wrap.innerHTML = '<div style="padding:14px; text-align:center; color:var(--text-muted); font-size:0.82rem; border:1px dashed var(--border-subtle); border-radius:6px;">現在有効な共有リンクはありません</div>';
+        return;
+      }
+
+      wrap.innerHTML = shares.map(s => {
+        const expLabel = s.expires_at ? `期限(UTC): ${escapeHtml(s.expires_at)}` : '手動停止まで有効';
+        return `
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:6px;">
+            <div style="min-width:0; flex:1;">
+              <div style="font-family:'Fira Code',monospace; font-size:0.78rem; color:var(--accent-info); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(s.url)}">${escapeHtml(s.url)}</div>
+              <div style="font-size:0.72rem; color:var(--text-muted); margin-top:2px;">${expLabel}</div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm btn-copy-share-url" data-url="${escapeHtml(s.url)}" title="URLをコピー">
+              <i class="fa-regular fa-copy"></i> コピー
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm btn-revoke-share" data-token="${escapeHtml(s.token)}" title="共有を停止（無効化）" style="color:#f43f5e;">
+              <i class="fa-solid fa-ban"></i> 停止
+            </button>
+          </div>
+        `;
+      }).join('');
+
+      wrap.querySelectorAll('.btn-copy-share-url').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const url = btn.dataset.url;
+          try {
+            await navigator.clipboard.writeText(url);
+            this.showToast?.('共有リンクをコピーしました', 'success');
+          } catch (_) {
+            window.prompt('以下のURLをコピーしてください:', url);
+          }
+        });
+      });
+
+      wrap.querySelectorAll('.btn-revoke-share').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const token = btn.dataset.token;
+          if (!confirm('この共有リンクを停止（無効化）しますか？')) return;
+          try {
+            await api.revokeNoteShare(token);
+            this.showToast?.('共有リンクを停止しました', 'info');
+            await this.loadNoteShares();
+          } catch (err) {
+            this.showToast?.('共有リンクの停止に失敗しました', 'error');
+          }
+        });
+      });
+    } catch (err) {
+      wrap.innerHTML = '<div style="color:var(--accent-secondary); font-size:0.82rem;">共有リンクの取得に失敗しました</div>';
+    }
+  },
+
+  // ==========================================
   // インシデントメモ → ポストモーテムへの変換 (確実に実行)
   // ==========================================
   async convertToPostmortem() {
@@ -1881,11 +2379,64 @@ ${currentContent}
       });
     }
 
-    const btnPrintHeaderPdf = document.getElementById('btnPrintNoteHeaderPdf');
-    if (btnPrintHeaderPdf) {
-      btnPrintHeaderPdf.addEventListener('click', (e) => {
+    // 出力ドロップダウンメニュー
+    const btnExportMenu = document.getElementById('btnNoteExportMenu');
+    const exportMenu = document.getElementById('noteExportMenu');
+    const closeExportMenu = () => {
+      if (exportMenu) exportMenu.classList.remove('open');
+      if (btnExportMenu) btnExportMenu.setAttribute('aria-expanded', 'false');
+    };
+
+    if (btnExportMenu && exportMenu) {
+      btnExportMenu.addEventListener('click', (e) => {
         e.preventDefault();
-        this.printPreviewAsPdf();
+        e.stopPropagation();
+        const willOpen = !exportMenu.classList.contains('open');
+        this.closeAllColorPopovers();
+        exportMenu.classList.toggle('open', willOpen);
+        btnExportMenu.setAttribute('aria-expanded', String(willOpen));
+      });
+
+      exportMenu.querySelectorAll('.note-export-item').forEach(item => {
+        item.addEventListener('click', async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const format = item.dataset.exportFormat;
+          closeExportMenu();
+          if (format === 'pdf') {
+            this.printPreviewAsPdf();
+          } else if (format === 'markdown') {
+            this.exportNoteAsMarkdown();
+          } else if (format === 'png') {
+            await this.exportNoteAsPng();
+          } else if (format === 'json') {
+            await this.exportNoteAsJson();
+          }
+        });
+      });
+
+      document.addEventListener('click', (e) => {
+        if (!exportMenu.contains(e.target) && !btnExportMenu.contains(e.target)) {
+          closeExportMenu();
+        }
+      });
+    }
+
+    // 「開く」ボタン (.md / .txt / .csv 読み込み → DB追加)
+    const btnOpenFile = document.getElementById('btnOpenNoteFile');
+    const openFileInput = document.getElementById('noteOpenFileInput');
+    if (btnOpenFile && openFileInput) {
+      btnOpenFile.addEventListener('click', (e) => {
+        e.preventDefault();
+        openFileInput.click();
+      });
+
+      openFileInput.addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files || []);
+        if (files.length > 0) {
+          await this.importTextFilesAsNotes(files);
+        }
+        openFileInput.value = '';
       });
     }
 
@@ -1948,6 +2499,12 @@ ${currentContent}
 
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        const exportMenu = document.getElementById('noteExportMenu');
+        const btnExportMenu = document.getElementById('btnNoteExportMenu');
+        if (exportMenu && exportMenu.classList.contains('open')) {
+          exportMenu.classList.remove('open');
+          if (btnExportMenu) btnExportMenu.setAttribute('aria-expanded', 'false');
+        }
         const wrap = document.getElementById('noteMarkdownPreviewWrap');
         if (wrap && wrap.classList.contains('is-maximized')) {
           this.toggleMaximizePreview(false);
@@ -2252,6 +2809,231 @@ ${currentContent}
         console.error("Print error:", err);
       }
     }, 250);
+  },
+
+  // ==========================================
+  // 外部ファイル (.md / .txt / .csv) 読み込み → DB追加
+  // ==========================================
+  async importTextFilesAsNotes(files) {
+    if (this.autoSaveTimer) {
+      clearTimeout(this.autoSaveTimer);
+      this.autoSaveTimer = null;
+      await this.saveCurrentNote();
+    }
+
+    const initialCat = this.currentCategory && this.currentCategory !== 'all' ? this.currentCategory : 'General';
+    let lastCreatedId = null;
+    let importedCount = 0;
+
+    for (const file of files) {
+      try {
+        const extMatch = file.name.match(/\.([^.]+)$/);
+        const ext = extMatch ? extMatch[1].toLowerCase() : '';
+        const baseName = file.name.replace(/\.[^/.]+$/, '').trim() || '読み込んだノート';
+
+        let rawText = await file.text();
+        // UTF-8 BOM除去と改行コード正規化
+        rawText = rawText.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+
+        let content = rawText;
+        let tags = [];
+
+        if (ext === 'csv') {
+          const tableMd = csvToMarkdownTable(rawText);
+          content = `# ${baseName}\n\n${tableMd}\n`;
+          tags = ['csv'];
+        } else if (ext === 'txt') {
+          tags = ['txt'];
+        }
+
+        const res = await api.createNote({
+          title: baseName,
+          content,
+          category: initialCat,
+          tags
+        });
+
+        if (res && res.id) {
+          lastCreatedId = res.id;
+          importedCount++;
+        }
+      } catch (err) {
+        console.error(`Failed to import file ${file.name}:`, err);
+        this.showToast?.(`「${file.name}」の読み込みに失敗しました`, 'error');
+      }
+    }
+
+    if (importedCount > 0) {
+      await this.loadNotes();
+      if (lastCreatedId) {
+        await this.selectNote(lastCreatedId);
+      }
+      const msg = importedCount === 1
+        ? 'ファイルを読み込み、DBに追加しました'
+        : `${importedCount}件のファイルを読み込み、DBに追加しました`;
+      this.showToast?.(msg, 'success');
+    }
+  },
+
+  // ==========================================
+  // ノート出力 (Markdown / PNG / JSON)
+  // ==========================================
+  exportNoteAsMarkdown() {
+    if (!this.activeNoteId) {
+      this.showToast?.('出力するノートを選択してください', 'error');
+      return;
+    }
+    const title = document.getElementById('noteTitleInput')?.value?.trim() || this.activeNote?.title || 'note';
+    const content = document.getElementById('noteMarkdownInput')?.value ?? this.activeNote?.content ?? '';
+    const filename = `${sanitizeFilename(title)}.md`;
+    const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+    triggerDownload(blob, filename);
+    this.showToast?.(`Markdownを出力しました: ${filename}`, 'success');
+  },
+
+  async exportNoteAsPng() {
+    const previewEl = document.getElementById('noteMarkdownPreview');
+    if (!previewEl || !this.activeNoteId) {
+      this.showToast?.('出力するノートを選択してください', 'error');
+      return;
+    }
+    if (typeof window.html2canvas !== 'function') {
+      this.showToast?.('PNG出力ライブラリ (html2canvas) の読み込みに失敗しました', 'error');
+      return;
+    }
+
+    const title = document.getElementById('noteTitleInput')?.value?.trim() || this.activeNote?.title || 'note';
+    const category = document.getElementById('noteCategoryInput')?.value?.trim() || this.activeNote?.category || 'General';
+    const filename = `${sanitizeFilename(title)}.png`;
+
+    this.showToast?.('PNG画像を生成しています...', 'info');
+
+    // オフスクリーン領域にプレビュー全体を展開してキャプチャ（スクロール切れ防止）
+    const previewWrap = document.getElementById('noteMarkdownPreviewWrap');
+    const computedWrap = previewWrap ? window.getComputedStyle(previewWrap) : window.getComputedStyle(document.body);
+    const bgColor = computedWrap.backgroundColor && computedWrap.backgroundColor !== 'rgba(0, 0, 0, 0)'
+      ? computedWrap.backgroundColor
+      : '#1e1e2e';
+    const textColor = computedWrap.color || '#e2e8f0';
+
+    const stage = document.createElement('div');
+    stage.className = 'note-preview-wrap';
+    stage.style.position = 'fixed';
+    stage.style.left = '-10000px';
+    stage.style.top = '0';
+    stage.style.width = `${Math.max(previewEl.clientWidth || 820, 760)}px`;
+    stage.style.height = 'auto';
+    stage.style.maxHeight = 'none';
+    stage.style.overflow = 'visible';
+    stage.style.padding = '28px 36px 36px';
+    stage.style.backgroundColor = bgColor;
+    stage.style.color = textColor;
+    stage.style.zIndex = '-1';
+
+    const header = document.createElement('div');
+    header.style.borderBottom = '1px solid var(--border-subtle)';
+    header.style.paddingBottom = '10px';
+    header.style.marginBottom = '18px';
+    header.innerHTML = `
+      <div style="font-size:0.75rem; color:var(--accent-primary); font-weight:600; margin-bottom:4px;">${escapeHtml(category)}</div>
+      <div style="font-size:1.35rem; font-weight:700; color:${textColor};">${escapeHtml(title)}</div>
+    `;
+
+    const clone = previewEl.cloneNode(true);
+    clone.style.height = 'auto';
+    clone.style.overflow = 'visible';
+    clone.querySelectorAll('.canvas-embed-actions, button, .preview-max-topbar, .device-port-socket').forEach(el => el.remove());
+
+    stage.appendChild(header);
+    stage.appendChild(clone);
+    document.body.appendChild(stage);
+
+    try {
+      const canvas = await window.html2canvas(stage, {
+        scale: 2,
+        useCORS: true,
+        allowTaint: false,
+        backgroundColor: bgColor,
+        logging: false,
+      });
+
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('Failed to encode PNG');
+      triggerDownload(blob, filename);
+      this.showToast?.(`PNG画像を出力しました: ${filename}`, 'success');
+    } catch (err) {
+      console.error('PNG export failed:', err);
+      this.showToast?.('PNG出力に失敗しました', 'error');
+    } finally {
+      stage.remove();
+    }
+  },
+
+  async exportNoteAsJson() {
+    if (!this.activeNoteId) {
+      this.showToast?.('出力するノートを選択してください', 'error');
+      return;
+    }
+
+    // 未保存の変更があれば最新を反映
+    const title = document.getElementById('noteTitleInput')?.value?.trim() || this.activeNote?.title || '無題のノート';
+    const category = document.getElementById('noteCategoryInput')?.value?.trim() || this.activeNote?.category || 'General';
+    const rawTags = document.getElementById('noteTagsInput')?.value?.trim() || '';
+    const tags = rawTags ? rawTags.split(/[,\u3001]/).map(t => t.trim().replace(/^#+/, '').trim()).filter(Boolean) : [];
+    const content = document.getElementById('noteMarkdownInput')?.value ?? this.activeNote?.content ?? '';
+
+    // ノート本文で参照されているローカル画像 (/api/uploads/...) も同梱して他環境へ移植可能にする
+    const images = [];
+    const imgMatches = new Set();
+    const imgRe = /\/api\/uploads\/([A-Za-z0-9_.\-]+)/g;
+    let m;
+    while ((m = imgRe.exec(content)) !== null) {
+      imgMatches.add(m[1]);
+    }
+    for (const fname of imgMatches) {
+      try {
+        const resp = await fetch(`/api/uploads/${encodeURIComponent(fname)}`);
+        if (!resp.ok) continue;
+        const mime = resp.headers.get('content-type') || 'image/png';
+        const blob = await resp.blob();
+        const dataUrl = await this.readFileAsDataURL(blob);
+        const b64 = String(dataUrl).includes(',') ? String(dataUrl).split(',')[1] : String(dataUrl);
+        images.push({
+          filename: fname,
+          mime,
+          size: blob.size,
+          data_base64: b64
+        });
+      } catch (err) {
+        console.warn(`Failed to bundle image ${fname}:`, err);
+      }
+    }
+
+    // OpsNotes の /api/import でそのまま追加インポートできる互換形式
+    const exportPayload = {
+      version: '1.1.0',
+      exported_at: new Date().toISOString(),
+      snippets: [],
+      notes: [
+        {
+          title,
+          content,
+          category,
+          tags,
+          favorite: this.activeNote?.favorite ? 1 : 0,
+          pinned: this.activeNote?.pinned ? 1 : 0,
+          created_at: this.activeNote?.created_at || new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        }
+      ],
+      variables: [],
+      images
+    };
+
+    const filename = `${sanitizeFilename(title)}.json`;
+    const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json;charset=utf-8' });
+    triggerDownload(blob, filename);
+    this.showToast?.(`JSONを出力しました: ${filename}`, 'success');
   }
 };
 
@@ -2283,4 +3065,88 @@ function ensureBreaks(md) {
   });
 
   return text;
+}
+
+function sanitizeFilename(name) {
+  const cleaned = String(name || 'note')
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.slice(0, 80) || 'note';
+}
+
+function triggerDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * CSVテキストをMarkdownテーブルに変換する（RFC 4180準拠のクォート・カンマ対応）
+ */
+function csvToMarkdownTable(csvText) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < csvText.length; i++) {
+    const ch = csvText[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (csvText[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else {
+      if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        row.push(field);
+        field = '';
+      } else if (ch === '\n') {
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = '';
+      } else {
+        field += ch;
+      }
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+
+  // 末尾の完全な空行を除去
+  while (rows.length > 0 && rows[rows.length - 1].every(c => c.trim() === '')) {
+    rows.pop();
+  }
+  if (rows.length === 0) return '';
+
+  const colCount = Math.max(...rows.map(r => r.length));
+  const escapeCell = (cell) => String(cell ?? '').replace(/\|/g, '\\|').replace(/\n/g, '<br>').trim();
+
+  const header = rows[0].concat(Array(Math.max(0, colCount - rows[0].length)).fill(''));
+  const lines = [
+    `| ${header.map(escapeCell).join(' | ')} |`,
+    `| ${Array(colCount).fill(':---').join(' | ')} |`,
+  ];
+
+  for (let r = 1; r < rows.length; r++) {
+    const padded = rows[r].concat(Array(Math.max(0, colCount - rows[r].length)).fill(''));
+    lines.push(`| ${padded.map(escapeCell).join(' | ')} |`);
+  }
+  return lines.join('\n');
 }
