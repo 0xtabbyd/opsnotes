@@ -6,7 +6,7 @@
 import { api } from './api.js';
 import { themeManager } from './themes.js';
 import { snippetsManager } from './snippets.js';
-import { notesManager } from './notes.js?v=1.5.9';
+import { notesManager } from './notes.js?v=1.6.0';
 import { searchManager } from './search.js';
 import { backupManager } from './backup.js';
 import { initDrawioModal } from './drawio.js';

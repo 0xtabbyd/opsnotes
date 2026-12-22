@@ -5,7 +5,7 @@
  * and Post-Mortem Incident Workflow.
  */
 
-import { api } from './api.js?v=1.5.9';
+import { api } from './api.js?v=1.6.0';
 import { renderDiagramToSvgString } from './canvas/shapes.js';
 import { openDrawioModal, openDrawioWithData } from './drawio.js';
 
@@ -1670,8 +1670,10 @@ export const notesManager = {
   },
 
   // ==========================================
-  // テンプレート管理
+  // テンプレート（ひな形）管理
   // ==========================================
+  customTemplates: [],
+
   initTemplateModal() {
     if (this.templateModalInitialized) return;
     this.templateModalInitialized = true;
@@ -1679,26 +1681,261 @@ export const notesManager = {
     const btnOpen = document.getElementById('btnOpenTemplateModal');
     const btnClose = document.getElementById('btnCloseTemplateModal');
     const btnCancel = document.getElementById('btnCancelTemplateModal');
-
-    if (btnOpen) btnOpen.addEventListener('click', () => {
-      if (modal) modal.classList.add('active');
-    });
+    const btnAdd = document.getElementById('btnAddCustomTemplate');
+    const btnFromCurrent = document.getElementById('btnTemplateFromCurrentNote');
+    const btnBack = document.getElementById('btnBackToTemplateList');
+    const btnSave = document.getElementById('btnSaveCustomTemplate');
 
     const closeModal = () => {
       if (modal) modal.classList.remove('active');
+      this.showTemplateListView();
     };
+
+    if (btnOpen) {
+      btnOpen.addEventListener('click', async () => {
+        this.showTemplateListView();
+        if (modal) modal.classList.add('active');
+        await this.loadCustomTemplates();
+      });
+    }
 
     if (btnClose) btnClose.addEventListener('click', closeModal);
     if (btnCancel) btnCancel.addEventListener('click', closeModal);
-
     if (modal) {
-      modal.querySelectorAll('.template-card').forEach(card => {
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeModal();
+      });
+    }
+
+    if (btnAdd) {
+      btnAdd.addEventListener('click', () => {
+        this.openTemplateForm(null);
+      });
+    }
+
+    if (btnFromCurrent) {
+      btnFromCurrent.addEventListener('click', () => {
+        if (!this.activeNoteId) {
+          this.showToast?.('ひな形化するノートを選択してください', 'error');
+          return;
+        }
+        const curTitle = document.getElementById('noteTitleInput')?.value?.trim() || this.activeNote?.title || '';
+        const curCat = document.getElementById('noteCategoryInput')?.value?.trim() || this.activeNote?.category || 'General';
+        const curTags = document.getElementById('noteTagsInput')?.value?.trim() || '';
+        const curContent = document.getElementById('noteMarkdownInput')?.value ?? this.activeNote?.content ?? '';
+        this.openTemplateForm({
+          id: null,
+          name: curTitle || '新しいひな形',
+          description: '既存ノートから作成',
+          title_template: curTitle ? `${curTitle} ({{DATE}})` : '新規ノート ({{DATE}})',
+          category: curCat,
+          tags: curTags ? curTags.split(/[,\u3001]/).map(t => t.trim()).filter(Boolean) : [],
+          content: curContent,
+        });
+      });
+    }
+
+    if (btnBack) {
+      btnBack.addEventListener('click', () => this.showTemplateListView());
+    }
+
+    if (btnSave) {
+      btnSave.addEventListener('click', async () => {
+        await this.saveCustomTemplate();
+      });
+    }
+
+    // 標準ひな形カードのクリック
+    if (modal) {
+      modal.querySelectorAll('.template-card[data-template-key]').forEach(card => {
         card.addEventListener('click', async () => {
           const key = card.dataset.templateKey;
           closeModal();
           await this.applyTemplate(key);
         });
       });
+    }
+  },
+
+  showTemplateListView() {
+    const listView = document.getElementById('templateListView');
+    const formView = document.getElementById('templateFormView');
+    const listFooter = document.getElementById('templateListFooter');
+    const formFooter = document.getElementById('templateFormFooter');
+    const heading = document.getElementById('templateModalHeading');
+    if (listView) listView.style.display = 'flex';
+    if (formView) formView.style.display = 'none';
+    if (listFooter) listFooter.style.display = 'flex';
+    if (formFooter) formFooter.style.display = 'none';
+    if (heading) {
+      heading.innerHTML = '<i class="fa-solid fa-shapes" style="margin-right:6px; color:var(--accent-primary);"></i> ひな形から新規ノート作成';
+    }
+  },
+
+  openTemplateForm(tpl = null) {
+    const listView = document.getElementById('templateListView');
+    const formView = document.getElementById('templateFormView');
+    const listFooter = document.getElementById('templateListFooter');
+    const formFooter = document.getElementById('templateFormFooter');
+    const heading = document.getElementById('templateModalHeading');
+
+    const idEl = document.getElementById('templateFormId');
+    const nameEl = document.getElementById('templateFormName');
+    const descEl = document.getElementById('templateFormDesc');
+    const titleEl = document.getElementById('templateFormTitle');
+    const catEl = document.getElementById('templateFormCategory');
+    const tagsEl = document.getElementById('templateFormTags');
+    const contentEl = document.getElementById('templateFormContent');
+
+    const isEdit = Boolean(tpl && tpl.id);
+    if (idEl) idEl.value = isEdit ? String(tpl.id) : '';
+    if (nameEl) nameEl.value = tpl?.name || '';
+    if (descEl) descEl.value = tpl?.description || '';
+    if (titleEl) titleEl.value = tpl?.title_template || '';
+    if (catEl) catEl.value = tpl?.category || 'General';
+    if (tagsEl) tagsEl.value = Array.isArray(tpl?.tags) ? tpl.tags.join(', ') : (tpl?.tags || '');
+    if (contentEl) contentEl.value = tpl?.content || '';
+
+    if (listView) listView.style.display = 'none';
+    if (formView) formView.style.display = 'flex';
+    if (listFooter) listFooter.style.display = 'none';
+    if (formFooter) formFooter.style.display = 'flex';
+    if (heading) {
+      heading.innerHTML = isEdit
+        ? '<i class="fa-solid fa-pen-to-square" style="margin-right:6px; color:var(--accent-primary);"></i> ひな形を編集'
+        : '<i class="fa-solid fa-plus" style="margin-right:6px; color:var(--accent-primary);"></i> 新しいひな形を追加';
+    }
+    if (nameEl) nameEl.focus();
+  },
+
+  async loadCustomTemplates() {
+    const section = document.getElementById('customTemplatesSection');
+    const listEl = document.getElementById('customTemplatesList');
+    const modal = document.getElementById('templateModalOverlay');
+    if (!section || !listEl) return;
+
+    try {
+      this.customTemplates = await api.getTemplates();
+      if (!this.customTemplates || this.customTemplates.length === 0) {
+        section.style.display = 'none';
+        listEl.innerHTML = '';
+        return;
+      }
+
+      section.style.display = 'block';
+      listEl.innerHTML = this.customTemplates.map(t => `
+        <div class="template-card" data-custom-template-id="${t.id}">
+          <div class="template-card-icon" style="background:rgba(56, 189, 248, 0.14); color:${escapeHtml(t.color || '#38bdf8')};">
+            <i class="fa-solid ${escapeHtml(t.icon || 'fa-file-lines')}"></i>
+          </div>
+          <div class="template-card-body">
+            <div class="template-card-title">${escapeHtml(t.name)}</div>
+            <div class="template-card-desc">${escapeHtml(t.description || t.title_template || '')}</div>
+          </div>
+          <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+            <button type="button" class="btn btn-secondary btn-sm btn-apply-custom-tpl" title="このひな形でノートを作成">作成</button>
+            <button type="button" class="btn btn-icon btn-sm btn-edit-custom-tpl" title="ひな形を編集"><i class="fa-solid fa-pen"></i></button>
+            <button type="button" class="btn btn-icon btn-sm btn-del-custom-tpl" title="ひな形を削除" style="color:#f43f5e;"><i class="fa-solid fa-trash-can"></i></button>
+          </div>
+        </div>
+      `).join('');
+
+      listEl.querySelectorAll('.template-card[data-custom-template-id]').forEach(card => {
+        const id = parseInt(card.dataset.customTemplateId, 10);
+        const tpl = this.customTemplates.find(x => x.id === id);
+        if (!tpl) return;
+
+        card.addEventListener('click', async (e) => {
+          if (e.target.closest('.btn-edit-custom-tpl') || e.target.closest('.btn-del-custom-tpl')) return;
+          if (modal) modal.classList.remove('active');
+          await this.applyCustomTemplate(tpl);
+        });
+
+        const btnEdit = card.querySelector('.btn-edit-custom-tpl');
+        if (btnEdit) {
+          btnEdit.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.openTemplateForm(tpl);
+          });
+        }
+
+        const btnDel = card.querySelector('.btn-del-custom-tpl');
+        if (btnDel) {
+          btnDel.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            if (!confirm(`ひな形「${tpl.name}」を削除しますか？`)) return;
+            try {
+              await api.deleteTemplate(tpl.id);
+              this.showToast?.(`ひな形「${tpl.name}」を削除しました`, 'info');
+              await this.loadCustomTemplates();
+            } catch (err) {
+              this.showToast?.('ひな形の削除に失敗しました', 'error');
+            }
+          });
+        }
+      });
+    } catch (err) {
+      console.error('Failed to load custom templates:', err);
+      section.style.display = 'none';
+    }
+  },
+
+  async saveCustomTemplate() {
+    const idVal = document.getElementById('templateFormId')?.value?.trim();
+    const name = document.getElementById('templateFormName')?.value?.trim() || '';
+    const description = document.getElementById('templateFormDesc')?.value?.trim() || '';
+    const title_template = document.getElementById('templateFormTitle')?.value?.trim() || name;
+    const category = document.getElementById('templateFormCategory')?.value?.trim() || 'General';
+    const rawTags = document.getElementById('templateFormTags')?.value?.trim() || '';
+    const tags = rawTags ? rawTags.split(/[,\u3001]/).map(t => t.trim().replace(/^#+/, '').trim()).filter(Boolean) : [];
+    const content = document.getElementById('templateFormContent')?.value ?? '';
+
+    if (!name) {
+      alert('ひな形名を入力してください');
+      return;
+    }
+
+    const payload = { name, description, title_template, category, tags, content };
+    try {
+      if (idVal) {
+        await api.updateTemplate(parseInt(idVal, 10), payload);
+        this.showToast?.(`ひな形「${name}」を更新しました`, 'success');
+      } else {
+        await api.createTemplate(payload);
+        this.showToast?.(`ひな形「${name}」を追加しました`, 'success');
+      }
+      await this.loadCustomTemplates();
+      this.showTemplateListView();
+    } catch (err) {
+      this.showToast?.('ひな形の保存に失敗しました', 'error');
+    }
+  },
+
+  async applyCustomTemplate(tpl) {
+    const now = new Date();
+    const dateStr = now.toISOString().slice(0, 10);
+    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const expandVars = (str) => String(str || '').replace(/\{\{DATE\}\}/g, dateStr).replace(/\{\{TIME\}\}/g, timeStr);
+
+    const title = expandVars(tpl.title_template || tpl.name);
+    const content = expandVars(tpl.content || '');
+    const category = tpl.category || 'General';
+    const tags = Array.isArray(tpl.tags) ? tpl.tags : [];
+
+    try {
+      const res = await api.createNote({ title, content, category, tags });
+      await this.loadNotes();
+      if (res.id) {
+        await this.selectNote(res.id);
+        const titleInput = document.getElementById('noteTitleInput');
+        if (titleInput) {
+          titleInput.focus();
+          titleInput.select();
+        }
+      }
+      this.showToast?.(`ひな形「${tpl.name}」からノートを作成しました`, 'success');
+    } catch (err) {
+      this.showToast?.('ひな形からの作成に失敗しました', 'error');
     }
   },
 

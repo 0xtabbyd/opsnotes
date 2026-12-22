@@ -862,6 +862,88 @@ async def get_shared_note_image(token: str, filename: str):
     )
 
 # ==========================================
+# Custom Note Templates API
+# ==========================================
+
+@app.get("/api/templates")
+async def get_templates():
+    """カスタムひな形一覧を取得"""
+    with database.get_connection() as conn:
+        rows = conn.execute("SELECT * FROM templates ORDER BY id DESC").fetchall()
+        results = []
+        for r in rows:
+            item = dict(r)
+            try:
+                item["tags"] = json.loads(item["tags"]) if item.get("tags") else []
+            except Exception:
+                item["tags"] = []
+            results.append(item)
+        return results
+
+@app.post("/api/templates")
+async def create_template(payload: Dict[str, Any]):
+    """カスタムひな形を新規作成"""
+    name = (payload.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Template name is required")
+    description = (payload.get("description") or "").strip()
+    title_template = (payload.get("title_template") or "").strip() or name
+    content = payload.get("content") or ""
+    category = (payload.get("category") or "General").strip() or "General"
+    tags = sanitize_tags(payload.get("tags", []))
+    icon = (payload.get("icon") or "fa-file-lines").strip() or "fa-file-lines"
+    color = (payload.get("color") or "#38bdf8").strip() or "#38bdf8"
+
+    with database.get_connection() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO templates (name, description, title_template, content, category, tags, icon, color)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (name, description, title_template, content, category, json.dumps(tags), icon, color),
+        )
+        new_id = cur.lastrowid
+    return {"status": "ok", "id": new_id}
+
+@app.put("/api/templates/{template_id}")
+async def update_template(template_id: int, payload: Dict[str, Any]):
+    """カスタムひな形を更新"""
+    name = (payload.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Template name is required")
+    description = (payload.get("description") or "").strip()
+    title_template = (payload.get("title_template") or "").strip() or name
+    content = payload.get("content") or ""
+    category = (payload.get("category") or "General").strip() or "General"
+    tags = sanitize_tags(payload.get("tags", []))
+    icon = (payload.get("icon") or "fa-file-lines").strip() or "fa-file-lines"
+    color = (payload.get("color") or "#38bdf8").strip() or "#38bdf8"
+
+    with database.get_connection() as conn:
+        cur = conn.execute("SELECT id FROM templates WHERE id = ?", (template_id,))
+        if not cur.fetchone():
+            raise HTTPException(status_code=404, detail="Template not found")
+        conn.execute(
+            """
+            UPDATE templates
+            SET name = ?, description = ?, title_template = ?, content = ?,
+                category = ?, tags = ?, icon = ?, color = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (name, description, title_template, content, category, json.dumps(tags), icon, color, template_id),
+        )
+    return {"status": "ok"}
+
+@app.delete("/api/templates/{template_id}")
+async def delete_template(template_id: int):
+    """カスタムひな形を削除"""
+    with database.get_connection() as conn:
+        cur = conn.execute("DELETE FROM templates WHERE id = ?", (template_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Template not found")
+    return {"status": "ok"}
+
+# ==========================================
 # Variables API
 # ==========================================
 
@@ -1028,10 +1110,12 @@ async def import_data(payload: Dict[str, Any]):
     notes = payload.get("notes", [])
     variables = payload.get("variables", [])
     images = payload.get("images", [])
+    templates = payload.get("templates", [])
 
     imported_snippets = 0
     imported_notes = 0
     imported_images = 0
+    imported_templates = 0
 
     with database.get_connection() as conn:
         cursor = conn.cursor()
@@ -1079,6 +1163,26 @@ async def import_data(payload: Dict[str, Any]):
                 VALUES (?, ?, ?)
                 """, (name, val, desc))
 
+        for t in templates:
+            t_name = (t.get("name") or "").strip()
+            if not t_name:
+                continue
+            t_tags = json.dumps(sanitize_tags(t.get("tags", [])))
+            cursor.execute("""
+            INSERT INTO templates (name, description, title_template, content, category, tags, icon, color)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                t_name,
+                t.get("description", ""),
+                t.get("title_template", t_name),
+                t.get("content", ""),
+                t.get("category", "General"),
+                t_tags,
+                t.get("icon", "fa-file-lines"),
+                t.get("color", "#38bdf8"),
+            ))
+            imported_templates += 1
+
         conn.commit()
 
     # 画像(base64)を実体ごと復元する。エクスポート先で参照が壊れないようにする(H-5)
@@ -1105,7 +1209,8 @@ async def import_data(payload: Dict[str, Any]):
         "status": "ok",
         "imported_snippets": imported_snippets,
         "imported_notes": imported_notes,
-        "imported_images": imported_images
+        "imported_images": imported_images,
+        "imported_templates": imported_templates,
     }
 
 # ==========================================

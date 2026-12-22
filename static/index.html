@@ -655,57 +655,124 @@
     </div>
   </div>
 
-  <!-- Note Template Selection Modal -->
+  <!-- Note Template Selection & Custom Management Modal -->
   <div class="modal-overlay" id="templateModalOverlay">
-    <div class="modal-card" style="max-width:580px;">
+    <div class="modal-card" style="max-width:640px;">
       <div class="modal-header">
-        <h3><i class="fa-solid fa-shapes" style="margin-right:6px; color:var(--accent-primary);"></i> テンプレートから新規メモ作成</h3>
+        <h3 id="templateModalHeading"><i class="fa-solid fa-shapes" style="margin-right:6px; color:var(--accent-primary);"></i> ひな形から新規ノート作成</h3>
         <button class="btn-icon" id="btnCloseTemplateModal"><i class="fa-solid fa-xmark"></i></button>
       </div>
-      <div class="modal-body">
-        <p style="font-size:0.82rem; color:var(--text-muted); margin-bottom:14px;">
-          インフラ運用・障害対応・構築作業で即戦力となる構造化テンプレートを選択してください。
-        </p>
-        <div class="template-cards-grid">
-          <!-- 1. Incident Initial Log -->
-          <div class="template-card" data-template-key="incident">
-            <div class="template-card-icon" style="background:rgba(239, 68, 68, 0.12); color:#ef4444;">
-              <i class="fa-solid fa-triangle-exclamation"></i>
-            </div>
-            <div class="template-card-body">
-              <div class="template-card-title">インシデント初動ログ</div>
-              <div class="template-card-desc">障害発生時の時系列ログ、初動調査、影響範囲、暫定対処の即時記録用</div>
-            </div>
-            <button class="btn btn-secondary btn-sm template-apply-btn">作成</button>
-          </div>
 
-          <!-- 2. Post-Mortem -->
-          <div class="template-card" data-template-key="postmortem">
-            <div class="template-card-icon" style="background:rgba(245, 158, 11, 0.12); color:#f59e0b;">
-              <i class="fa-solid fa-shield-halved"></i>
-            </div>
-            <div class="template-card-body">
-              <div class="template-card-title">ポストモーテム (事後障害報告書)</div>
-              <div class="template-card-desc">SRE標準。概要、根本原因(5 Whys)、タイムライン、恒久対策Action Items</div>
-            </div>
-            <button class="btn btn-secondary btn-sm template-apply-btn">作成</button>
+      <!-- List View -->
+      <div class="modal-body" id="templateListView">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+          <p style="font-size:0.82rem; color:var(--text-muted); margin:0;">
+            テンプレートを選択して新規ノートを作成、または独自のひな形を追加・管理できます。
+          </p>
+          <div style="display:flex; gap:6px; flex-shrink:0;">
+            <button type="button" class="btn btn-secondary btn-sm" id="btnTemplateFromCurrentNote" title="いま開いているノートの内容をひな形として登録">
+              <i class="fa-solid fa-file-import"></i> 現在のノートから作成
+            </button>
+            <button type="button" class="btn btn-primary btn-sm" id="btnAddCustomTemplate">
+              <i class="fa-solid fa-plus"></i> ひな形を追加
+            </button>
           </div>
+        </div>
 
-          <!-- 3. Maintenance / Setup Procedure -->
-          <div class="template-card" data-template-key="maintenance">
-            <div class="template-card-icon" style="background:rgba(59, 130, 246, 0.12); color:#3b82f6;">
-              <i class="fa-solid fa-server"></i>
+        <!-- Custom Templates Section -->
+        <div id="customTemplatesSection" style="display:none; margin-top:4px;">
+          <div style="font-size:0.75rem; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.6px; margin-bottom:8px;">
+            カスタムひな形
+          </div>
+          <div class="template-cards-grid" id="customTemplatesList">
+            <!-- Dynamically rendered custom templates -->
+          </div>
+        </div>
+
+        <!-- Built-in Templates Section -->
+        <div style="margin-top:4px;">
+          <div style="font-size:0.75rem; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.6px; margin-bottom:8px;">
+            標準ひな形
+          </div>
+          <div class="template-cards-grid">
+            <!-- 1. Incident Initial Log -->
+            <div class="template-card" data-template-key="incident">
+              <div class="template-card-icon" style="background:rgba(239, 68, 68, 0.12); color:#ef4444;">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+              </div>
+              <div class="template-card-body">
+                <div class="template-card-title">インシデント初動ログ</div>
+                <div class="template-card-desc">障害発生時の時系列ログ、初動調査、影響範囲、暫定対処の即時記録用</div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm template-apply-btn">作成</button>
             </div>
-            <div class="template-card-body">
-              <div class="template-card-title">サーバー構築・作業手順書</div>
-              <div class="template-card-desc">事前確認、タイムスケジュール、コマンド手順、切り戻し(ロールバック)計画</div>
+
+            <!-- 2. Post-Mortem -->
+            <div class="template-card" data-template-key="postmortem">
+              <div class="template-card-icon" style="background:rgba(245, 158, 11, 0.12); color:#f59e0b;">
+                <i class="fa-solid fa-shield-halved"></i>
+              </div>
+              <div class="template-card-body">
+                <div class="template-card-title">ポストモーテム (事後障害報告書)</div>
+                <div class="template-card-desc">SRE標準。概要、根本原因(5 Whys)、タイムライン、恒久対策Action Items</div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm template-apply-btn">作成</button>
             </div>
-            <button class="btn btn-secondary btn-sm template-apply-btn">作成</button>
+
+            <!-- 3. Maintenance / Setup Procedure -->
+            <div class="template-card" data-template-key="maintenance">
+              <div class="template-card-icon" style="background:rgba(59, 130, 246, 0.12); color:#3b82f6;">
+                <i class="fa-solid fa-server"></i>
+              </div>
+              <div class="template-card-body">
+                <div class="template-card-title">サーバー構築・作業手順書</div>
+                <div class="template-card-desc">事前確認、タイムスケジュール、コマンド手順、切り戻し(ロールバック)計画</div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm template-apply-btn">作成</button>
+            </div>
           </div>
         </div>
       </div>
-      <div class="modal-footer">
-        <button class="btn btn-secondary" id="btnCancelTemplateModal">閉じる</button>
+
+      <!-- Create / Edit Form View -->
+      <div class="modal-body" id="templateFormView" style="display:none;">
+        <input type="hidden" id="templateFormId">
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
+          <div class="form-group">
+            <label>ひな形名 *</label>
+            <input type="text" id="templateFormName" class="form-control" placeholder="例: 定例ミーティング議事録">
+          </div>
+          <div class="form-group">
+            <label>説明 (一覧での補足)</label>
+            <input type="text" id="templateFormDesc" class="form-control" placeholder="例: アジェンダ・決定事項・宿題を記録">
+          </div>
+        </div>
+        <div class="form-group">
+          <label>作成時のノートタイトル (<code>{{DATE}}</code> / <code>{{TIME}}</code> が自動展開されます)</label>
+          <input type="text" id="templateFormTitle" class="form-control" placeholder="例: 📝 議事録 ({{DATE}})">
+        </div>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
+          <div class="form-group">
+            <label>カテゴリ</label>
+            <input type="text" id="templateFormCategory" class="form-control" placeholder="例: Meeting, General">
+          </div>
+          <div class="form-group">
+            <label>タグ (カンマ区切り)</label>
+            <input type="text" id="templateFormTags" class="form-control" placeholder="meeting, minutes">
+          </div>
+        </div>
+        <div class="form-group">
+          <label>本文テンプレート (Markdown / <code>{{DATE}}</code>・<code>{{TIME}}</code> 対応)</label>
+          <textarea id="templateFormContent" class="form-control font-mono" style="min-height:180px;" placeholder="# タイトル ({{DATE}})&#10;&#10;## 1. 概要&#10;- &#10;"></textarea>
+        </div>
+      </div>
+
+      <div class="modal-footer" id="templateListFooter">
+        <button type="button" class="btn btn-secondary" id="btnCancelTemplateModal">閉じる</button>
+      </div>
+      <div class="modal-footer" id="templateFormFooter" style="display:none;">
+        <button type="button" class="btn btn-secondary" id="btnBackToTemplateList"><i class="fa-solid fa-arrow-left"></i> 一覧に戻る</button>
+        <button type="button" class="btn btn-primary" id="btnSaveCustomTemplate"><i class="fa-solid fa-floppy-disk"></i> 保存する</button>
       </div>
     </div>
   </div>
@@ -1310,6 +1377,6 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- JavaScript Modules -->
-  <script type="module" src="/static/js/app.js?v=1.5.9"></script>
+  <script type="module" src="/static/js/app.js?v=1.6.0"></script>
 </body>
 </html>

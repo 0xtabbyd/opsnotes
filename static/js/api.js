@@ -117,6 +117,41 @@ export const api = {
     return await res.json();
   },
 
+  // --- Custom Note Templates ---
+  async getTemplates() {
+    const res = await fetch('/api/templates');
+    if (!res.ok) throw new Error("Failed to load templates");
+    return await res.json();
+  },
+
+  async createTemplate(data) {
+    const res = await fetch('/api/templates', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+    if (!res.ok) throw new Error("Failed to create template");
+    return await res.json();
+  },
+
+  async updateTemplate(id, data) {
+    const res = await fetch(`/api/templates/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+    if (!res.ok) throw new Error("Failed to update template");
+    return await res.json();
+  },
+
+  async deleteTemplate(id) {
+    const res = await fetch(`/api/templates/${id}`, {
+      method: 'DELETE'
+    });
+    if (!res.ok) throw new Error("Failed to delete template");
+    return await res.json();
+  },
+
   async getPreviewStyles() {
     const res = await fetch('/api/preview-styles');
     return await res.json();

@@ -155,6 +155,23 @@ def init_db():
         )
         """)
 
+        # 8. カスタムひな形テーブル
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS templates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            title_template TEXT NOT NULL,
+            content TEXT NOT NULL,
+            category TEXT DEFAULT 'General',
+            tags TEXT DEFAULT '[]',
+            icon TEXT DEFAULT 'fa-file-lines',
+            color TEXT DEFAULT '#38bdf8',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """)
+
         # 5. FTS5同期トリガー
         # Snippets triggers
         cursor.execute("""
@@ -523,13 +540,22 @@ def export_all_data() -> Dict[str, Any]:
                 "data_base64": base64.b64encode(row["data"]).decode("ascii"),
             })
 
+        cursor.execute("SELECT * FROM templates ORDER BY id ASC")
+        templates = [dict(row) for row in cursor.fetchall()]
+        for t in templates:
+            try:
+                t["tags"] = json.loads(t["tags"])
+            except Exception:
+                t["tags"] = []
+
         return {
-            "version": "1.1.0",
+            "version": "1.2.0",
             "exported_at": datetime.now().isoformat(),
             "snippets": snippets,
             "notes": notes,
             "variables": variables,
             "images": images,
+            "templates": templates,
         }
 
 # ==========================================
