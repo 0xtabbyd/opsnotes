@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   <!-- Stylesheets -->
   <link rel="stylesheet" href="/static/css/theme.css?v=1.2.0">
-  <link rel="stylesheet" href="/static/css/style.css?v=1.5.8">
+  <link rel="stylesheet" href="/static/css/style.css?v=1.5.9">
   <!-- Markdown & Highlight Libraries (CDN with fallback) -->
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/atom-one-dark.min.css">
@@ -1372,10 +1372,19 @@
     </div>
   </div>
 
+  <!-- File Drag & Drop Overlay (.md / .txt / .csv) -->
+  <div class="file-drop-overlay" id="fileDropOverlay" aria-hidden="true">
+    <div class="file-drop-card">
+      <i class="fa-solid fa-file-arrow-up"></i>
+      <div class="file-drop-title">ここにドロップしてノートを開く</div>
+      <div class="file-drop-sub">.md / .txt / .csv に対応（自動でDBに追加されます）</div>
+    </div>
+  </div>
+
   <!-- Toast Notification Container -->
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- JavaScript Modules -->
-  <script type="module" src="/static/js/app.js?v=1.6.0"></script>
+  <script type="module" src="/static/js/app.js?v=1.6.1"></script>
 </body>
 </html>

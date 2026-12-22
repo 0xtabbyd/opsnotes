@@ -1775,6 +1775,52 @@ textarea.form-control {
   border-left-color: var(--accent-secondary);
 }
 
+/* File Drag & Drop Overlay */
+.file-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1800;
+  background-color: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(4px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.file-drop-overlay.active {
+  display: flex;
+}
+
+.file-drop-card {
+  border: 2px dashed var(--accent-primary);
+  background-color: var(--bg-base);
+  border-radius: 14px;
+  padding: 36px 48px;
+  text-align: center;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.file-drop-card i {
+  font-size: 2.4rem;
+  color: var(--accent-primary);
+}
+
+.file-drop-title {
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.file-drop-sub {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
 /* Responsive */
 @media (max-width: 960px) {
   .snippets-container {

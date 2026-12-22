@@ -232,6 +232,7 @@ export const notesManager = {
     this.bindEvents();
     this.setupToolbar();
     this.setupImageHandlers();
+    this.setupFileDropHandler();
     this.setupScrollSync();
     this.initTemplateModal();
     this.initShareModal();
@@ -1066,10 +1067,96 @@ export const notesManager = {
       const files = Array.from(e.dataTransfer.files).filter(f => f.type && f.type.startsWith('image/'));
       if (files.length > 0) {
         e.preventDefault();
+        e.stopPropagation();
         files.forEach(file => {
           this.uploadAndInsertImage(file);
         });
       }
+    });
+  },
+
+  // ==========================================
+  // 画面全体へのファイル ドラッグ＆ドロップ (.md / .txt / .csv)
+  // ==========================================
+  setupFileDropHandler() {
+    if (this.fileDropInitialized) return;
+    this.fileDropInitialized = true;
+
+    const overlay = document.getElementById('fileDropOverlay');
+    const textarea = document.getElementById('noteMarkdownInput');
+    const isSupportedDoc = (file) => /\.(md|markdown|txt|csv)$/i.test(file.name || '');
+
+    let dragDepth = 0;
+
+    const hasFilePayload = (dt) => {
+      if (!dt || !dt.types) return false;
+      return Array.from(dt.types).includes('Files');
+    };
+
+    const isDraggingOnlyImageOverEditor = (e) => {
+      if (!textarea || e.target !== textarea) return false;
+      const items = e.dataTransfer && e.dataTransfer.items ? Array.from(e.dataTransfer.items) : [];
+      return items.length > 0 && items.every(it => it.type && it.type.startsWith('image/'));
+    };
+
+    const hideOverlay = () => {
+      dragDepth = 0;
+      if (overlay) overlay.classList.remove('active');
+    };
+
+    window.addEventListener('dragenter', (e) => {
+      if (!hasFilePayload(e.dataTransfer)) return;
+      e.preventDefault();
+      dragDepth++;
+      if (overlay && !isDraggingOnlyImageOverEditor(e)) {
+        overlay.classList.add('active');
+      }
+    });
+
+    window.addEventListener('dragover', (e) => {
+      if (!hasFilePayload(e.dataTransfer)) return;
+      e.preventDefault();
+      if (overlay) {
+        if (isDraggingOnlyImageOverEditor(e)) {
+          overlay.classList.remove('active');
+        } else {
+          overlay.classList.add('active');
+        }
+      }
+    });
+
+    window.addEventListener('dragleave', (e) => {
+      if (!hasFilePayload(e.dataTransfer)) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0 || e.clientX <= 0 || e.clientY <= 0) {
+        hideOverlay();
+      }
+    });
+
+    window.addEventListener('drop', async (e) => {
+      if (!hasFilePayload(e.dataTransfer)) return;
+      e.preventDefault();
+      hideOverlay();
+
+      const allFiles = Array.from(e.dataTransfer.files || []);
+      const docFiles = allFiles.filter(isSupportedDoc);
+      if (docFiles.length === 0) {
+        // 画像以外は未対応ファイルとして通知（エディタ上の画像D&DはstopPropagation済み）
+        const nonImage = allFiles.filter(f => !(f.type && f.type.startsWith('image/')));
+        if (nonImage.length > 0) {
+          this.showToast?.('ドラッグ＆ドロップで開けるのは .md / .txt / .csv ファイルです', 'info');
+        }
+        return;
+      }
+
+      // スニペット画面からドロップした場合も自動的にノート画面へ切り替え
+      const notesView = document.getElementById('notesView');
+      if (notesView && notesView.style.display === 'none') {
+        const navNotes = document.getElementById('navNotes');
+        if (navNotes) navNotes.click();
+      }
+
+      await this.importTextFilesAsNotes(docFiles);
     });
   },
 
