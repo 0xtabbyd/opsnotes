@@ -855,9 +855,9 @@ code, pre, kbd, .font-mono {
 
 .notes-list-header-actions {
   display: flex;
-  gap: 4px;
+  gap: 6px;
   align-items: center;
-  flex-shrink: 0;
+  width: 100%;
 }
 
 .notes-list-header-actions .btn-sm {
